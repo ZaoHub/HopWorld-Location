@@ -29,11 +29,13 @@ Host 集成测试从相邻 HopWorld 目录运行 `Scripts/Tests/test_plugins.sh`
 | `HOPWORLD_PLUGIN_ED25519_KEY_FILE` | 发行环境注入的原始 32 字节 Ed25519 私钥文件 |
 | `HOPWORLD_PLUGIN_NOTARY_PROFILE` | notarytool 的钥匙串配置名 |
 | `HOPWORLD_HOST_MIN` / `HOPWORLD_HOST_MAX_TESTED` | 实际支持与已经测试的 Host SemVer |
-| `HOPWORLD_PLUGIN_SDK_URL` / `HOPWORLD_PLUGIN_SDK_VERSION` | 可选，独立 SDK Git 地址和精确 SemVer 标签 |
-| `HOPWORLD_PLUGIN_SDK_PATH` / `HOPWORLD_PLUGIN_SDK_REVISION` | 可选，本地 SDK 包路径和写入 SBOM 的修订标识 |
+| `HOPWORLD_PLUGIN_SDK_URL` / `HOPWORLD_PLUGIN_SDK_VERSION` | SDK 锁定方式一，`https://github.com/ZaoHub/HopWorld-Plugin-SDK.git` 和 `1.0.0`（标签 `v1.0.0`）。构建环境需要该私有仓库的读取权限 |
+| `HOPWORLD_PLUGIN_SDK_PATH` / `HOPWORLD_PLUGIN_SDK_REVISION` | SDK 锁定方式二，干净的本地 SDK 包路径和当前 HEAD 的完整 Git 提交 SHA |
 | `HOPWORLD_RELEASE_NOTES` | 可选，UTF-8 更新说明文件 |
 
-正式模式检查签名身份并提交公证，等待 Apple 接受后再验证两个架构中实际打包的二进制。该命令不会创建或上传 GitHub Release。发布时使用与清单版本相符的标签，并上传输出目录中的全部文件。正式稳定性仍按 HW-LOC-003 的真实系统及架构组合分别记录。独立命令行可执行文件从 Apple 获取公证票据，Host 的安装阶段需要能够完成该检查。
+正式打包必须选择一种 SDK 锁定方式。Git 标签在打包开始时解析一次，后续构建使用同一份 `Package.resolved`。本地方式从指定提交提取 SDK 文件，可指向 SDK 独立仓库的根目录，也可指向已提交的 `HopWorld/Plugins`。SBOM 记录所选 SDK 版本或提交 SHA。
+
+正式模式检查签名身份并提交公证，等待 Apple 接受后再验证两个架构中实际打包的二进制。发布时在正式 Host 通过 `HOPWORLD_LOCATION_RELEASE_REPOSITORY=owner/repository` 指定的仓库创建与清单版本相符的 GitHub Release，并上传输出目录中的全部文件。当前 Host 匿名查询 Release，发行资产须对未登录的客户端可读。正式 Host 构建用同一个 Team ID 和 `HOPWORLD_PLUGIN_SIGNING_KEYS`（`key-id:base64-public-key`）信任该包，公钥和密钥 ID 可从打包输出取得。正式稳定性仍按 HW-LOC-003 的真实系统及架构组合分别记录。独立命令行可执行文件从 Apple 获取公证票据，Host 的安装阶段需要能够完成该检查。
 
 [Apple 公证工作流](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
 

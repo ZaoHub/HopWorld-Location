@@ -22,8 +22,30 @@ output="$parent/$(basename "$output_arg")"
 if [[ -e "$output" || -L "$output" ]]; then echo "输出路径已存在 $output" >&2; exit 2; fi
 cd "$(dirname "$0")/.."
 root="$(pwd -P)"
+build_source="$root"
 
 if [[ "$mode" == release ]]; then
+    sdk_path="${HOPWORLD_PLUGIN_SDK_PATH:-}"
+    sdk_revision="${HOPWORLD_PLUGIN_SDK_REVISION:-}"
+    sdk_url="${HOPWORLD_PLUGIN_SDK_URL:-}"
+    sdk_version="${HOPWORLD_PLUGIN_SDK_VERSION:-}"
+    if [[ -n "$sdk_path" && -z "$sdk_url" && -z "$sdk_version" && "$sdk_revision" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+        sdk_path="$(cd "$sdk_path" && pwd -P)"
+        sdk_head="$(git -C "$sdk_path" rev-parse --verify HEAD)"
+        sdk_changes="$(git --no-optional-locks -C "$sdk_path" status --porcelain --untracked-files=all -- .)"
+        if [[ ! -f "$sdk_path/Package.swift" || "$sdk_head" != "$sdk_revision" || -n "$sdk_changes" ]]; then
+            echo 'SDK 路径必须包含 SwiftPM 包，HEAD 必须匹配指定提交，且 SDK 目录必须保持干净。' >&2
+            exit 2
+        fi
+        sdk_repo="$(git -C "$sdk_path" rev-parse --show-toplevel)"
+        sdk_prefix="$(git -C "$sdk_path" rev-parse --show-prefix)"
+    elif [[ -n "$sdk_url" && -n "$sdk_version" && -z "$sdk_path" && -z "$sdk_revision" ]]; then
+        export HOPWORLD_PLUGIN_SDK_URL="$sdk_url" HOPWORLD_PLUGIN_SDK_VERSION="$sdk_version"
+        unset HOPWORLD_PLUGIN_SDK_PATH HOPWORLD_PLUGIN_SDK_REVISION
+    else
+        echo '正式打包需要固定 SDK。请提供 URL 和精确版本，或提供本地路径和完整 Git 提交 SHA。' >&2
+        exit 2
+    fi
     : "${HOPWORLD_PLUGIN_APPLE_TEAM:?需要 Developer ID Team ID}"
     : "${HOPWORLD_PLUGIN_CODESIGN_IDENTITY:?需要 Developer ID Application 签名身份}"
     : "${HOPWORLD_PLUGIN_ED25519_KEY_ID:?需要 Host 中配置的发行密钥 ID}"
@@ -53,17 +75,32 @@ mkdir "$assets"
 swift_flags=()
 if [[ "${HOPWORLD_SWIFT_DISABLE_SANDBOX:-0}" == 1 ]]; then swift_flags+=(--disable-sandbox); fi
 
+if [[ "$mode" == release && -n "$sdk_path" ]]; then
+    mkdir "$stage/sdk"
+    sdk_tree="${sdk_revision}${sdk_prefix:+:${sdk_prefix%/}}"
+    git -C "$sdk_repo" archive "$sdk_tree" | tar -xf - -C "$stage/sdk"
+    export HOPWORLD_PLUGIN_SDK_PATH="$stage/sdk" HOPWORLD_PLUGIN_SDK_REVISION="$sdk_revision"
+    unset HOPWORLD_PLUGIN_SDK_URL HOPWORLD_PLUGIN_SDK_VERSION
+elif [[ "$mode" == release ]]; then
+    build_source="$stage/source"
+    mkdir "$build_source"
+    cp -R "$root/Package.swift" "$root/Sources" "$root/Tests" "$build_source/"
+    # Resolve once so both architectures and the packaging tool build against the same commit.
+    swift package ${swift_flags[@]+"${swift_flags[@]}"} --package-path "$build_source" --scratch-path "$stage/tool-build" resolve
+    swift_flags+=(--force-resolved-versions)
+fi
+
 tool_build="$stage/tool-build"
-swift build ${swift_flags[@]+"${swift_flags[@]}"} --package-path "$root" --scratch-path "$tool_build" -c release --product LocationReleaseTool
-tool_bin="$(swift build ${swift_flags[@]+"${swift_flags[@]}"} --package-path "$root" --scratch-path "$tool_build" -c release --show-bin-path)"
+swift build ${swift_flags[@]+"${swift_flags[@]}"} --package-path "$build_source" --scratch-path "$tool_build" -c release --product LocationReleaseTool
+tool_bin="$(swift build ${swift_flags[@]+"${swift_flags[@]}"} --package-path "$build_source" --scratch-path "$tool_build" -c release --show-bin-path)"
 tool="$tool_bin/LocationReleaseTool"
 read -r identifier version < <("$tool" identity)
 cp "$root/LICENSE" "$assets/licenses.txt"
 
 for arch in "${architectures[@]}"; do
     service_build="$stage/build-$arch"
-    swift build ${swift_flags[@]+"${swift_flags[@]}"} --package-path "$root" --scratch-path "$service_build" -c release --arch "$arch" --product HopWorldLocationService
-    service_bin="$(swift build ${swift_flags[@]+"${swift_flags[@]}"} --package-path "$root" --scratch-path "$service_build" -c release --arch "$arch" --show-bin-path)"
+    swift build ${swift_flags[@]+"${swift_flags[@]}"} --package-path "$build_source" --scratch-path "$service_build" -c release --arch "$arch" --product HopWorldLocationService
+    service_bin="$(swift build ${swift_flags[@]+"${swift_flags[@]}"} --package-path "$build_source" --scratch-path "$service_build" -c release --arch "$arch" --show-bin-path)"
     service="$assets/service-$arch"
     cp "$service_bin/HopWorldLocationService" "$service"
     if [[ "$(xcrun lipo -archs "$service")" != "$arch" ]]; then echo "产物架构不符 $arch" >&2; exit 1; fi

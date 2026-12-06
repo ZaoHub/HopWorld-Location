@@ -115,7 +115,8 @@ enum LocationReleaseTool {
             ["name": name, "SPDXID": id, "versionInfo": version, "downloadLocation": "NOASSERTION", "filesAnalyzed": false,
              "licenseConcluded": "MIT", "licenseDeclared": "MIT", "copyrightText": "Copyright (c) 2026 HopWorld contributors"]
         }
-        let revision = ProcessInfo.processInfo.environment["HOPWORLD_PLUGIN_SDK_REVISION"]
+        let environment = ProcessInfo.processInfo.environment
+        let sdkVersion = environment["HOPWORLD_PLUGIN_SDK_VERSION"] ?? environment["HOPWORLD_PLUGIN_SDK_REVISION"]
         return [
             "spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT",
             "name": LocationIdentity.name,
@@ -123,7 +124,7 @@ enum LocationReleaseTool {
             "creationInfo": ["created": ISO8601DateFormatter().string(from: .now), "creators": ["Tool: HopWorld-Location Release Tool"]],
             "packages": [
                 package(LocationIdentity.name, id: location, version: LocationIdentity.version.rawValue),
-                package("HopWorldPluginSDK", id: sdk, version: revision ?? "API \(PluginWire.apiMajor).\(PluginWire.apiMinor)")
+                package("HopWorldPluginSDK", id: sdk, version: sdkVersion ?? "API \(PluginWire.apiMajor).\(PluginWire.apiMinor)")
             ],
             "relationships": [
                 ["spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": location],
