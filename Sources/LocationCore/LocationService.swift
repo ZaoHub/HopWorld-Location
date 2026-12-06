@@ -11,11 +11,36 @@ private struct LocationSnapshot: Encodable {
     let targetExpiresAt: Date?
 }
 
+private struct BrowserLocationPlan: Encodable {
+    struct Command: Encodable {
+        let method = "Emulation.setGeolocationOverride"
+        let params: [String: Double]
+    }
+
+    let bundleIdentifiers = ["com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser", "org.chromium.Chromium"]
+    let command: Command?
+    let expiresAt: Date?
+
+    init(target: LocationSnapshot) {
+        // shortcut: fixed 5 km radius, upgrade when the exit observation carries its own accuracy.
+        if target.targetStatus == .observed, let latitude = target.target?.latitude,
+           let longitude = target.target?.longitude, let deadline = target.targetExpiresAt {
+            command = Command(params: ["latitude": latitude, "longitude": longitude, "accuracy": 5_000])
+            expiresAt = deadline
+        } else {
+            command = nil
+            expiresAt = nil
+        }
+    }
+}
+
 struct LocationService: PluginService {
     private struct Configuration: Codable {
         var applicationRef: String?
         var followsApplication = false
     }
+
+    private static let settingKeys: Set<String> = ["applicationRef", "followsApplication"]
 
     let id = LocationIdentity.id
     let version = LocationIdentity.version
@@ -31,8 +56,12 @@ struct LocationService: PluginService {
     }
 
     var values: [String: String] {
-        guard let data = try? JSONEncoder().encode(location) else { return [:] }
-        return ["location.snapshot.v1": String(decoding: data, as: UTF8.self)]
+        let target = location
+        let encoder = JSONEncoder()
+        guard let data = try? encoder.encode(target),
+              let browserPlan = try? encoder.encode(BrowserLocationPlan(target: target)) else { return [:] }
+        return ["location.snapshot.v1": String(decoding: data, as: UTF8.self),
+                "location.browser.v1": String(decoding: browserPlan, as: UTF8.self)]
     }
 
     private var location: LocationSnapshot {
@@ -43,8 +72,8 @@ struct LocationService: PluginService {
         let candidates = eligible ? event?.payload.observations.filter { route?.observationIds.contains($0.id) == true } ?? [] : []
         let result = LocationTargetResolver.resolve(observations: candidates, followsApplication: config.followsApplication)
         return LocationSnapshot(applicationRef: config.applicationRef, followsApplication: config.followsApplication,
-                                      target: result.observation, generation: event?.generation, sequence: event?.sequence,
-                                      targetStatus: result.status, targetExpiresAt: result.expiresAt)
+                                target: result.observation, generation: event?.generation, sequence: event?.sequence,
+                                targetStatus: result.status, targetExpiresAt: result.expiresAt)
     }
 
     mutating func start() throws {
@@ -71,7 +100,7 @@ struct LocationService: PluginService {
 
     mutating func apply(_ patch: [String: String]) throws {
         var updated = config
-        guard !patch.isEmpty, Set(patch.keys).isSubset(of: ["applicationRef", "followsApplication"]) else {
+        guard !patch.isEmpty, Set(patch.keys).isSubset(of: Self.settingKeys) else {
             throw PluginFailure(.invalidArgument)
         }
         if let reference = patch["applicationRef"] {

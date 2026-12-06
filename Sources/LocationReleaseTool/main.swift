@@ -44,6 +44,9 @@ enum LocationReleaseTool {
         let team = args[2], keyID = args[3]
         guard let minimum = PluginVersion(args[4]), let maximum = PluginVersion(args[5]), minimum <= maximum,
               minimum.isStable, maximum.isStable else { throw Failure("Host 兼容版本范围无效") }
+        guard minimum >= LocationIdentity.minimumHostVersion else {
+            throw Failure("定位插件要求 Host \(LocationIdentity.minimumHostVersion.rawValue) 或更新版本")
+        }
         let mode = args[6]
         let architectures = Array(args.dropFirst(8)).sorted()
         guard !architectures.isEmpty, Set(architectures).count == architectures.count,
@@ -57,8 +60,15 @@ enum LocationReleaseTool {
                 throw Failure("需要实际的 Developer ID Team ID")
             }
             key = try Curve25519.Signing.PrivateKey(rawRepresentation: Data(contentsOf: URL(fileURLWithPath: args[7])))
-        case "development" where team == "DEVELOPMNT" && keyID == "local-development":
+        case "development" where team == "DEVELOPMNT"
+            && keyID.range(of: #"^[a-z0-9][a-z0-9.-]{0,63}$"#, options: .regularExpression) != nil:
             key = Curve25519.Signing.PrivateKey()
+            if let path = ProcessInfo.processInfo.environment["HOPWORLD_PLUGIN_DEV_KEY_FILE"], !path.isEmpty {
+                let file = URL(fileURLWithPath: path)
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try key.rawRepresentation.write(to: file, options: .atomic)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+            }
         default:
             throw Failure("签名模式无效")
         }

@@ -62,10 +62,10 @@ if [[ "$mode" == release ]]; then
     maximum="$HOPWORLD_HOST_MAX_TESTED"
 else
     team="DEVELOPMNT"
-    key_id="local-development"
+    key_id="${HOPWORLD_PLUGIN_DEV_KEY_ID:-local-development}"
     key_file="-"
-    minimum="${HOPWORLD_HOST_MIN:-2.1.0}"
-    maximum="${HOPWORLD_HOST_MAX_TESTED:-2.1.0}"
+    minimum="${HOPWORLD_HOST_MIN:-2.1.1}"
+    maximum="${HOPWORLD_HOST_MAX_TESTED:-2.1.1}"
 fi
 
 stage="$(mktemp -d "$parent/.hopworld-location-stage.XXXXXX")"
