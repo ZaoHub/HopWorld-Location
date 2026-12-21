@@ -11,6 +11,22 @@ private struct LocationSnapshot: Encodable {
     let targetExpiresAt: Date?
 }
 
+private struct BrowserLocationFix: Encodable {
+    let latitude: Double
+    let longitude: Double
+    // shortcut: fixed 5 km radius, upgrade when the exit observation carries its own accuracy.
+    let accuracy = 5_000.0
+    let expiresAt: Date
+
+    init?(target: LocationSnapshot) {
+        guard target.targetStatus == .observed, let latitude = target.target?.latitude,
+              let longitude = target.target?.longitude, let expiresAt = target.targetExpiresAt else { return nil }
+        self.latitude = latitude
+        self.longitude = longitude
+        self.expiresAt = expiresAt
+    }
+}
+
 private struct BrowserLocationPlan: Encodable {
     struct Command: Encodable {
         let method = "Emulation.setGeolocationOverride"
@@ -21,17 +37,15 @@ private struct BrowserLocationPlan: Encodable {
     let command: Command?
     let expiresAt: Date?
 
-    init(target: LocationSnapshot) {
-        // shortcut: fixed 5 km radius, upgrade when the exit observation carries its own accuracy.
-        if target.targetStatus == .observed, let latitude = target.target?.latitude,
-           let longitude = target.target?.longitude, let deadline = target.targetExpiresAt {
-            command = Command(params: ["latitude": latitude, "longitude": longitude, "accuracy": 5_000])
-            expiresAt = deadline
-        } else {
-            command = nil
-            expiresAt = nil
-        }
+    init(fix: BrowserLocationFix?) {
+        command = fix.map { Command(params: ["latitude": $0.latitude, "longitude": $0.longitude, "accuracy": $0.accuracy]) }
+        expiresAt = fix?.expiresAt
     }
+}
+
+private struct SafariLocationPlan: Encodable {
+    let bundleIdentifier = "com.apple.Safari"
+    let fix: BrowserLocationFix?
 }
 
 struct LocationService: PluginService {
@@ -57,11 +71,14 @@ struct LocationService: PluginService {
 
     var values: [String: String] {
         let target = location
+        let fix = BrowserLocationFix(target: target)
         let encoder = JSONEncoder()
         guard let data = try? encoder.encode(target),
-              let browserPlan = try? encoder.encode(BrowserLocationPlan(target: target)) else { return [:] }
+              let browserPlan = try? encoder.encode(BrowserLocationPlan(fix: fix)),
+              let safariPlan = try? encoder.encode(SafariLocationPlan(fix: fix)) else { return [:] }
         return ["location.snapshot.v1": String(decoding: data, as: UTF8.self),
-                "location.browser.v1": String(decoding: browserPlan, as: UTF8.self)]
+                "location.browser.v1": String(decoding: browserPlan, as: UTF8.self),
+                "location.safari.v1": String(decoding: safariPlan, as: UTF8.self)]
     }
 
     private var location: LocationSnapshot {
