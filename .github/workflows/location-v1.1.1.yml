@@ -1,0 +1,48 @@
+name: Publish verified HopWorld-Location v1.1.1 assets
+on:
+  push:
+    branches: ["codex/publish-location-v1.1.1"]
+    paths: [".github/workflows/location-v1.1.1.yml"]
+permissions:
+  contents: write
+concurrency: publish-hopworld-location-1-1-1
+jobs:
+  publish:
+    if: github.repository == 'ZaoHub/HopWorld-Location' && github.ref == 'refs/heads/codex/publish-location-v1.1.1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ZaoHub/HopWorld-Location
+    steps:
+      - name: Check pinned assets and prepare release
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/git/ref/heads/main --jq .object.sha)" = "1ae3d111ef3c5a28e942e55cc043f19b58bfa44b"
+          gh api repos/$GH_REPO/git/blobs/d52e64cd7374613b5658a72847849d70ae1ebe67 --jq .content | base64 -d > licenses.txt
+          gh api repos/$GH_REPO/git/blobs/020cf5bff6f90d570fddae6e8adc7cb35581a7e2 --jq .content | base64 -d > manifest.ed25519
+          gh api repos/$GH_REPO/git/blobs/636fd7385e647207acb461f0b29a88aa9e4bf75c --jq .content | base64 -d > manifest.json
+          gh api repos/$GH_REPO/git/blobs/bc5b8d0926634746e1e9feec96f7c5c192a635ab --jq .content | base64 -d > sbom.spdx.json
+          gh api repos/$GH_REPO/git/blobs/2a01c96ceb3c7268204d12f53497ceb3d3806d76 --jq .content | base64 -d > service-arm64
+          gh api repos/$GH_REPO/git/blobs/820670f27dda9faee5159e6f5f1d24f4334ce535 --jq .content | base64 -d > service-x86_64
+          sha256sum -c - <<'CHECKSUMS'
+          39cc56eeca06249edf809020d187592d62222aef25cd1219e3aaed5debc92406  licenses.txt
+          032c335300dcdd90ff87bead73f2b1578da58e37c1ffceaeadba4e0e28ab7438  manifest.ed25519
+          47bbd3e714a06d11c06c89b28e263344fd8adfef6fc143db6e8524db86772439  manifest.json
+          6ad382945d3b0def2628ee5d781ba189102dec735462340f4fee7014ed16335c  sbom.spdx.json
+          1a34ebdb4351c7bdc481f4618b864085f6b90152f493a1933ea98ff7a9ee6b7f  service-arm64
+          c22d144b71a91722443fafb34e17d5db168dc5936b92dca5c3055bd4cb84bbe8  service-x86_64
+          CHECKSUMS
+          cat > notes.md <<'NOTES'
+          ## HopWorld-Location 1.1.1
+
+          - Safari 与 Chromium 浏览器跟随主节点时，模拟精度半径统一为 10 米。节点出口的经纬度仍为 IP 估算值。
+          - 配套新版跃界可在「浏览器独立定位」中查看、编辑和移除已保存的网页坐标。全选应用时，关闭独立定位可让浏览器共享 Mac 定位。
+          - 新版主应用还修复了 Safari 扩展重新连接时可能无法恢复系统定位的问题。上述界面与扩展更新需要同步更新主应用。
+          - 支持 macOS 13 及以上的 Apple Silicon 和 Intel Mac。沿用清单验签公钥，可执行文件使用 ad hoc 签名，未经 Apple 公证。
+          NOTES
+          gh release create v1.1.1 --target 1ae3d111ef3c5a28e942e55cc043f19b58bfa44b --title 'HopWorld-Location 1.1.1' --notes-file notes.md --draft licenses.txt manifest.ed25519 manifest.json sbom.spdx.json service-arm64 service-x86_64
+          test "$(gh release view v1.1.1 --json assets --jq '.assets | length')" = 6
+          gh release edit v1.1.1 --draft=false --latest
+          gh release view v1.1.1 --json url,tagName,isDraft,isPrerelease
