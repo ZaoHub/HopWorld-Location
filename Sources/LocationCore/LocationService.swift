@@ -61,6 +61,7 @@ struct LocationService: PluginService {
     let capabilities = LocationIdentity.capabilities
     private var config = Configuration()
     private var event: PluginConnectionEvent?
+    private var mac = MacLocationPolicy()
     private let configurationURL: URL
 
     init(directory: URL? = nil) {
@@ -71,14 +72,18 @@ struct LocationService: PluginService {
 
     var values: [String: String] {
         let target = location
-        let fix = BrowserLocationFix(target: target)
+        let fix = mac.enabled ? nil : BrowserLocationFix(target: target)
         let encoder = JSONEncoder()
         guard let data = try? encoder.encode(target),
               let browserPlan = try? encoder.encode(BrowserLocationPlan(fix: fix)),
               let safariPlan = try? encoder.encode(SafariLocationPlan(fix: fix)) else { return [:] }
-        return ["location.snapshot.v1": String(decoding: data, as: UTF8.self),
+        var values = ["location.snapshot.v1": String(decoding: data, as: UTF8.self),
                 "location.browser.v1": String(decoding: browserPlan, as: UTF8.self),
                 "location.safari.v1": String(decoding: safariPlan, as: UTF8.self)]
+        if let plan = mac.plan(for: event), let data = try? encoder.encode(plan) {
+            values["location.mac.v1"] = String(decoding: data, as: UTF8.self)
+        }
+        return values
     }
 
     private var location: LocationSnapshot {
@@ -102,6 +107,7 @@ struct LocationService: PluginService {
     }
 
     mutating func restore() throws {
+        mac = MacLocationPolicy()
         event = nil
     }
 
@@ -112,10 +118,17 @@ struct LocationService: PluginService {
                 throw PluginFailure(.staleGeneration)
             }
         }
+        if event.type == .hostStopping || event.regionContext?.independent == nil {
+            mac = MacLocationPolicy()
+        }
         self.event = event
     }
 
     mutating func apply(_ patch: [String: String]) throws {
+        if patch["macLocation"] != nil {
+            try mac.apply(patch, event: event)
+            return
+        }
         var updated = config
         guard !patch.isEmpty, Set(patch.keys).isSubset(of: Self.settingKeys) else {
             throw PluginFailure(.invalidArgument)

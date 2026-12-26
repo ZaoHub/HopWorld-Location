@@ -62,7 +62,14 @@ enum LocationReleaseTool {
             key = try Curve25519.Signing.PrivateKey(rawRepresentation: Data(contentsOf: URL(fileURLWithPath: args[7])))
         case "development" where team == "DEVELOPMNT"
             && keyID.range(of: #"^[a-z0-9][a-z0-9.-]{0,63}$"#, options: .regularExpression) != nil:
-            key = Curve25519.Signing.PrivateKey()
+            if let existing = ProcessInfo.processInfo.environment["HOPWORLD_PLUGIN_DEV_SIGNING_KEY_FILE"], !existing.isEmpty {
+                guard ProcessInfo.processInfo.environment["HOPWORLD_PLUGIN_DEV_KEY_FILE"] == nil else {
+                    throw Failure("不能同时指定已有密钥和新密钥输出")
+                }
+                key = try Curve25519.Signing.PrivateKey(rawRepresentation: Data(contentsOf: URL(fileURLWithPath: existing)))
+            } else {
+                key = Curve25519.Signing.PrivateKey()
+            }
             if let path = ProcessInfo.processInfo.environment["HOPWORLD_PLUGIN_DEV_KEY_FILE"], !path.isEmpty {
                 let file = URL(fileURLWithPath: path)
                 try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

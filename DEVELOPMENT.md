@@ -13,7 +13,7 @@ mkdir -p dist
 Scripts/package.sh development dist/location-dev arm64 x86_64
 ```
 
-打包脚本要求全新输出目录。开发模式构建 Release 二进制，使用 ad-hoc 代码签名和本次生成的临时清单密钥，生成 `manifest.json`、`manifest.ed25519`、每个架构的服务、`licenses.txt` 和 `sbom.spdx.json`。脚本会重新读取并校验签名与全部资产，成功后才移出暂存目录。开发包不满足正式 Host 的 Developer ID 和公证要求。
+打包脚本要求全新输出目录。开发模式构建 Release 二进制，使用 ad-hoc 代码签名，默认生成一次性清单密钥。要复用开发签名，请同时设置 `HOPWORLD_PLUGIN_DEV_KEY_ID` 和只读密钥路径 `HOPWORLD_PLUGIN_DEV_SIGNING_KEY_FILE`。用于导出新密钥的 `HOPWORLD_PLUGIN_DEV_KEY_FILE` 不能同时设置。打包时会生成 `manifest.json`、`manifest.ed25519`、每个架构的服务、`licenses.txt` 和 `sbom.spdx.json`。脚本会重新读取并校验签名与全部资产，成功后才移出暂存目录。开发包不满足正式 Host 的 Developer ID 和公证要求。
 
 Host 集成测试从相邻 HopWorld 目录运行 `Scripts/Tests/test_plugins.sh`，使用独立定位服务测试安装、启停、授权、双栈出口冲突及旧代际。非相邻布局可传入 `HOPWORLD_LOCATION_PROJECT`。
 
@@ -44,3 +44,12 @@ Host 集成测试从相邻 HopWorld 目录运行 `Scripts/Tests/test_plugins.sh`
 服务只消费 Host 已有路由观测。应用必须匹配当前生效的按应用代理规则，观测必须属于当前会话和指定应用引用。IPv4 和 IPv6 均有近期证据且地区冲突时暂停选择目标。观测有效期为 15 分钟，坐标按 WGS84 范围校验，落在范围外或缺失时只展示归属地。应用流量验证、真实 TUN 连续性和正式发行公证由独立验收覆盖。
 
 浏览器适配由定位服务生成 `location.browser.v1` 快照，包含支持的浏览器标识、网页定位命令和截止时间。Host 2.1.1 起支持该快照。获得「浏览器测试」授权后，Host 在用户打开定位窗口时启动隔离浏览器实例，校验已选应用的生效路由，并转发经过校验的命令。目标失效或授权结束时，Host 断开调试会话以解除坐标覆盖。接入该接口的 Host 可通过单独升级定位插件获取后续的浏览器名单和坐标策略更新。
+
+
+## Mac 定位
+
+1.0.4 通过 `location.mac.v1` 提供这项能力。构建需要含 `PluginRegionContext` 的 SDK。当前配套 SDK 位于相邻主程序的 `Plugins` 目录，早期的 SDK 1.0.0 缺少该类型。旧主程序不提供地区上下文时，插件继续提供按应用和网页定位。
+
+- 插件从当前主节点的有效出口中选择坐标，识别地区差异，返回观测 ID、截止时间、差异列表、建议和提示类型。预览及开启时，独立线路只提供匿名应用引用和地区观测，不传应用名称、路径或独立出口 IP。
+- 开启和确认差异使用 `macLocation`、`macSession`、`macSequence` 校验预览。插件只在内存中维护开启状态和已确认的地区，不改动原有应用名单。关闭、停用和恢复后清除状态。开启期间暂停向 Safari 和 Chromium 提供网页覆盖坐标。
+- 原生授权界面由主程序显示。系统助手由主程序使用经过核对的出口观测调用。插件没有管理员权限。

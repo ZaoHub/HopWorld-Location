@@ -129,6 +129,6 @@ public_key="$("$tool" seal "$assets" "$team" "$key_id" "$minimum" "$maximum" "$m
 "$tool" verify "$assets" "$team" "$key_id" "$public_key"
 "$tool" move "$assets" "$output"
 if [[ "$mode" == development ]]; then
-    echo '产物使用临时开发密钥，本机可验收，正式 Host 不信任此开发团队。'
+    echo '开发包使用 ad-hoc 签名，未公证。请在信任该清单公钥的配套客户端中验收。'
 fi
 printf '%s\n' "产物目录 $output" "插件版本 $version" "清单验签公钥 $public_key" "密钥 ID $key_id"
