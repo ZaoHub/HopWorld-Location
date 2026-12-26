@@ -3,7 +3,7 @@ import Foundation
 import HopWorldPluginSDK
 
 /// Session state is deliberately excluded from settings.json. The host owns the
-/// consent sheet and can only apply a fix by looking up one of its own observations.
+/// consent sheet and checks each source against its own observations or user input.
 struct MacLocationPolicy {
     struct Plan: Encodable {
         enum Prompt: String, Encodable { case confirm, conflicts }
@@ -11,11 +11,16 @@ struct MacLocationPolicy {
         let generation: UInt64
         let sequence: UInt64
         let enabled: Bool
+        // A change of main node needs one refresh even if the estimated coordinates coincide.
+        // Normal observation IDs and expiration times are intentionally excluded.
+        let refreshNodeId: UUID?
+        let fixed: FixedPosition?
         let observationId: UUID?
         let expiresAt: Date?
         let differences: [UUID]
         let prompt: Prompt?
-        let advice = "以下应用的出口地区与 Mac 定位不一致。建议改为「跟随主节点」，或选择定位地区附近的节点。现有线路不会自动更改。"
+        let advice: String
+        static let nodeAdvice = "以下应用的出口地区与 Mac 定位不一致。建议改为「跟随主节点」，或选择定位地区附近的节点。现有线路不会自动更改。"
     }
 
     private struct Region: Hashable {
@@ -39,18 +44,29 @@ struct MacLocationPolicy {
     }
 
     private(set) var enabled = false
+    private(set) var fixed: FixedPosition?
     private var acknowledged: Set<Difference> = []
+
+    mutating func select(_ position: FixedPosition?) throws {
+        guard !enabled, position?.valid != false else { throw PluginFailure(.invalidArgument) }
+        fixed = position
+    }
+
+    mutating func endSession() {
+        enabled = false
+        acknowledged.removeAll()
+    }
 
     mutating func apply(_ patch: [String: String], event: PluginConnectionEvent?, now: Date = .now) throws {
         if patch == ["macLocation": "off"] {
-            self = Self()
+            endSession()
             return
         }
         guard let action = patch["macLocation"], patch.count == 3,
               let event, patch["macSession"] == event.sessionId.uuidString,
               patch["macSequence"] == String(event.sequence),
               event.regionContext?.independent != nil,
-              let target = Self.target(event, now: now)?.observation else { throw PluginFailure(.staleGeneration) }
+              let target = region(event, observation: Self.target(event, now: now)?.observation) else { throw PluginFailure(.staleGeneration) }
         switch action {
         case "on" where !enabled: enabled = true
         case "acknowledge" where enabled: break
@@ -61,17 +77,20 @@ struct MacLocationPolicy {
 
     func plan(for event: PluginConnectionEvent?, now: Date = .now) -> Plan? {
         guard let event, let context = event.regionContext else { return nil }
-        let result = Self.target(event, now: now)
-        let differences = result?.observation.map { Self.differences(event, $0, now: now) } ?? []
+        let result = fixed == nil ? Self.target(event, now: now) : nil
+        let target = region(event, observation: result?.observation)
+        let differences = target.map { Self.differences(event, $0, now: now) } ?? []
         let prompt: Plan.Prompt?
-        if !enabled, context.independent != nil, result != nil {
+        if !enabled, context.independent != nil, target != nil {
             prompt = .confirm
         } else if enabled, differences.contains(where: { !acknowledged.contains($0.1) }) {
             prompt = .conflicts
         } else { prompt = nil }
         return Plan(sessionId: event.sessionId, generation: event.generation, sequence: event.sequence,
-                    enabled: enabled, observationId: result?.observation?.id, expiresAt: result?.expiresAt,
-                    differences: differences.map(\.0), prompt: prompt)
+                    enabled: enabled, refreshNodeId: result == nil ? nil : event.payload.opaqueNodeId,
+                    fixed: fixed, observationId: result?.observation?.id, expiresAt: result?.expiresAt,
+                    differences: differences.map(\.0), prompt: prompt,
+                    advice: fixed == nil ? Plan.nodeAdvice : "下列应用的出口与指定坐标相距超过 100 公里。建议选择附近的节点，当前线路不会自动更改。")
     }
 
     private static func target(_ event: PluginConnectionEvent, now: Date) -> LocationTargetResolver.Result? {
@@ -90,12 +109,27 @@ struct MacLocationPolicy {
         return result
     }
 
-    private static func differences(_ event: PluginConnectionEvent, _ target: PluginEgress,
+    private struct Target {
+        let region: Region
+        let position: CLLocation
+        init(_ country: String?, _ zone: String?, _ lat: Double, _ lon: Double) {
+            region = Region(country, zone, lat, lon)
+            position = CLLocation(latitude: lat, longitude: lon)
+        }
+    }
+
+    private func region(_ event: PluginConnectionEvent, observation: PluginEgress?) -> Target? {
+        if let fixed { return Target(nil, nil, fixed.latitude, fixed.longitude) }
+        guard let target = observation,
+              let lat = target.latitude, let lon = target.longitude else { return nil }
+        return Target(target.countryCode, event.regionContext?.mainTimeZones[target.id], lat, lon)
+    }
+
+    private static func differences(_ event: PluginConnectionEvent, _ target: Target,
                                     now: Date) -> [(UUID, Difference)] {
-        guard let context = event.regionContext, let routes = context.independent,
-              let lat = target.latitude, let lon = target.longitude else { return [] }
-        let main = Region(target.countryCode, context.mainTimeZones[target.id], lat, lon)
-        let position = CLLocation(latitude: lat, longitude: lon)
+        guard let routes = event.regionContext?.independent else { return [] }
+        let main = target.region
+        let position = target.position
         func differs(_ a: String?, _ b: String?) -> Bool {
             guard let a, let b, !a.isEmpty, !b.isEmpty else { return false }
             return a != b

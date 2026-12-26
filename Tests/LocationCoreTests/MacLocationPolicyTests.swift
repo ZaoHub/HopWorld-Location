@@ -105,4 +105,50 @@ final class MacLocationPolicyTests: XCTestCase {
         let after = try XCTUnwrap(service.values["location.mac.v1"])
         XCTAssertTrue(after.contains("\"enabled\":false"))
     }
+
+    func testFixedPositionsWithoutNodesAndSwitchIdentity() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var service = LocationService(directory: directory)
+        try service.start()
+        for app in ["com.apple.Safari", "com.google.Chrome"] {
+            try service.apply(["fixedApp": app, "latitude": app == "com.apple.Safari" ? "0" : "37.45", "longitude": "126.70"])
+        }
+        func positions(_ service: LocationService) throws -> [String: FixedPosition] {
+            let json = try XCTUnwrap(service.values["location.fixed.v1"])
+            return try JSONDecoder().decode([String: FixedPosition].self, from: Data(json.utf8))
+        }
+        XCTAssertEqual(try positions(service)["com.apple.Safari"]?.latitude, 0)
+        XCTAssertEqual(try positions(service)["com.google.Chrome"]?.latitude, 37.45)
+        for bad in [["fixedApp":"invalid"], ["fixedApp":"mac","latitude":"1"],
+                    ["fixedApp":"mac","latitude":"NaN","longitude":"0"],
+                    ["fixedApp":"com.apple.Safari","latitude":"91","longitude":"0"],
+                    ["fixedApp":"mac","latitude":"0","longitude":"181"],
+                    ["fixedApp":"mac","followsApplication":"true"]] {
+            XCTAssertThrowsError(try service.apply(bad))
+        }
+        try service.apply(["fixedApp":"mac","latitude":"37.45","longitude":"126.7"])
+        let offline = event([sample()], exits: [], connected: false, scope: .unknown)
+        try service.receive(offline)
+        try service.apply(patch())
+        XCTAssertThrowsError(try service.apply(["fixedApp":"mac"]))
+        let active = try XCTUnwrap(service.values["location.mac.v1"])
+        let plan = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(active.utf8)) as? [String:Any])
+        XCTAssertEqual(plan["enabled"] as? Bool, true)
+        XCTAssertNil(plan["observationId"])
+        XCTAssertNil(plan["refreshNodeId"])
+        XCTAssertEqual((plan["fixed"] as? [String: Double])?["latitude"], 37.45)
+        XCTAssertEqual((plan["differences"] as? [String])?.count, 1)
+        try service.apply(["macLocation":"off"])
+        try service.apply(["fixedApp":"com.apple.Safari"])
+        var restarted = LocationService(directory: directory)
+        try restarted.start()
+        XCTAssertEqual(try positions(restarted).count, 1)
+        try restarted.receive(offline)
+        XCTAssertThrowsError(try restarted.apply(patch()))
+        let first = event(), second = event(sequence: 2)
+        let mac = MacLocationPolicy()
+        XCTAssertEqual(mac.plan(for: first)?.refreshNodeId, first.payload.opaqueNodeId)
+        XCTAssertNotEqual(mac.plan(for: first)?.refreshNodeId, mac.plan(for: second)?.refreshNodeId)
+    }
 }
