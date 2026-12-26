@@ -99,10 +99,23 @@ cp "$root/LICENSE" "$assets/licenses.txt"
 
 for arch in "${architectures[@]}"; do
     service_build="$stage/build-$arch"
-    swift build ${swift_flags[@]+"${swift_flags[@]}"} --package-path "$build_source" --scratch-path "$service_build" -c release --arch "$arch" --product HopWorldLocationService
+    swift build ${swift_flags[@]+"${swift_flags[@]}"} --package-path "$build_source" --scratch-path "$service_build" -c release --arch "$arch" \
+        -Xswiftc -gnone -Xswiftc -no-toolchain-stdlib-rpath --product HopWorldLocationService
     service_bin="$(swift build ${swift_flags[@]+"${swift_flags[@]}"} --package-path "$build_source" --scratch-path "$service_build" -c release --arch "$arch" --show-bin-path)"
     service="$assets/service-$arch"
     cp "$service_bin/HopWorldLocationService" "$service"
+    # Remove the local debug map and any Xcode-only runtime search path before signing.
+    xcrun strip -S -x "$service"
+    while IFS= read -r toolchain_path; do
+        xcrun install_name_tool -delete_rpath "$toolchain_path" "$service"
+    done < <(xcrun otool -l "$service" | awk '/cmd LC_RPATH/ {r=1;next} r && $1=="path" {
+        r=0; sub(/^ *path /,""); sub(/ \(offset [0-9]+\)$/,"")
+        if (substr($0,1,1)=="/" && index($0,".xctoolchain/usr/lib/swift") && $0 ~ /macosx$/) print
+    }')
+    if LC_ALL=C grep -aEq '/(Users|Volumes|private/tmp|private/var/folders|var/folders|tmp)/' "$service"; then
+        echo "打包失败，服务仍包含本机构建路径 $arch" >&2
+        exit 1
+    fi
     if [[ "$(xcrun lipo -archs "$service")" != "$arch" ]]; then echo "产物架构不符 $arch" >&2; exit 1; fi
     if [[ "$mode" == release ]]; then
         codesign --force --sign "$HOPWORLD_PLUGIN_CODESIGN_IDENTITY" --identifier "$identifier" \

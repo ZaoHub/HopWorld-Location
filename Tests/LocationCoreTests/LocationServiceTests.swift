@@ -36,6 +36,8 @@ final class LocationServiceTests: XCTestCase {
         XCTAssertEqual(safari["bundleIdentifier"] as? String, "com.apple.Safari")
         XCTAssertEqual(command["method"] as? String, "Emulation.setGeolocationOverride")
         XCTAssertEqual(fix.filter { $0.key != "expiresAt" }, coordinates)
+        XCTAssertEqual(fix["accuracy"], 10)
+        XCTAssertEqual(coordinates["accuracy"], 10)
         XCTAssertEqual(fix["expiresAt"], chrome["expiresAt"] as? Double)
 
         try service.receive(event(.directByPolicy, sequence: 2))

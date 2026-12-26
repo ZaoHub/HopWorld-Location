@@ -2,6 +2,8 @@
 
 定位服务是独立的 SwiftPM 可执行程序。通用插件 SDK 由 HopWorld 的 `Plugins` 包维护。默认按相邻目录布局查找 SDK。独立发行流水线可用 `HOPWORLD_PLUGIN_SDK_URL` 和 `HOPWORLD_PLUGIN_SDK_VERSION` 固定 SDK 仓库和精确标签，或用 `HOPWORLD_PLUGIN_SDK_PATH` 指向已锁定提交的本地 SDK 包。主程序本身无须引用本目录即可构建。
 
+1.1.1 起，浏览器跟随节点时的模拟精度半径为 10 米，与「Mac 定位」和指定坐标一致。节点出口坐标仍是 IP 估算值。升级会保留浏览器坐标和跟随配置。
+
 ## 本地构建与验证
 
 在本目录运行：

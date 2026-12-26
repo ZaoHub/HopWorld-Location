@@ -30,8 +30,8 @@ private struct LocationSnapshot: Encodable {
 private struct BrowserLocationFix: Encodable {
     let latitude: Double
     let longitude: Double
-    // shortcut: fixed 5 km radius, upgrade when the exit observation carries its own accuracy.
-    let accuracy = 5_000.0
+    // Simulated horizontal accuracy in metres, independent of the exit IP estimate.
+    let accuracy = 10.0
     let expiresAt: Date
 
     init?(target: LocationSnapshot) {
