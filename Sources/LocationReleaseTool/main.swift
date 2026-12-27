@@ -87,6 +87,7 @@ enum LocationReleaseTool {
             "version": LocationIdentity.version.rawValue, "apiMajor": PluginWire.apiMajor, "apiMinor": PluginWire.apiMinor,
             "platforms": [["os": "macos", "architectures": architectures, "minOS": "13.0"]],
             "permissions": LocationIdentity.permissions.map(\.rawValue).sorted(),
+            "requiredHostCapabilities": LocationIdentity.requiredHostCapabilities.sorted(),
             "capabilities": LocationIdentity.capabilities, "uiRoutes": LocationIdentity.routes, "entrypoint": "service",
             "publisher": LocationIdentity.publisher, "releaseChannel": "stable", "minimumHostVersion": minimum.rawValue,
             "maximumTestedHostVersion": maximum.rawValue, "signingKeyID": keyID, "appleTeamID": team,

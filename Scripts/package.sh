@@ -64,8 +64,8 @@ else
     team="DEVELOPMNT"
     key_id="${HOPWORLD_PLUGIN_DEV_KEY_ID:-local-development}"
     key_file="-"
-    minimum="${HOPWORLD_HOST_MIN:-2.1.1}"
-    maximum="${HOPWORLD_HOST_MAX_TESTED:-2.1.1}"
+    minimum="${HOPWORLD_HOST_MIN:-3.0.0}"
+    maximum="${HOPWORLD_HOST_MAX_TESTED:-3.0.0}"
 fi
 
 stage="$(mktemp -d "$parent/.hopworld-location-stage.XXXXXX")"

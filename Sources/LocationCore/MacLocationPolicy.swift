@@ -17,6 +17,10 @@ struct MacLocationPolicy {
         let fixed: FixedPosition?
         let observationId: UUID?
         let expiresAt: Date?
+        let accuracy = LocationPolicy.accuracy
+        let mainStatus: LocationTargetStatus
+        let mainObservationId: UUID?
+        let mainExpiresAt: Date?
         let differences: [UUID]
         let prompt: Prompt?
         let advice: String
@@ -77,6 +81,8 @@ struct MacLocationPolicy {
 
     func plan(for event: PluginConnectionEvent?, now: Date = .now) -> Plan? {
         guard let event, let context = event.regionContext else { return nil }
+        let main = LocationTargetResolver.resolve(observations: event.payload.observations, followsApplication: true,
+                                                  zones: context.mainTimeZones, now: now)
         let result = fixed == nil ? Self.target(event, now: now) : nil
         let target = region(event, observation: result?.observation)
         let differences = target.map { Self.differences(event, $0, now: now) } ?? []
@@ -88,7 +94,9 @@ struct MacLocationPolicy {
         } else { prompt = nil }
         return Plan(sessionId: event.sessionId, generation: event.generation, sequence: event.sequence,
                     enabled: enabled, refreshNodeId: result == nil ? nil : event.payload.opaqueNodeId,
-                    fixed: fixed, observationId: result?.observation?.id, expiresAt: result?.expiresAt,
+                    fixed: fixed, observationId: result?.observation?.id, expiresAt: fixed == nil
+                        ? result?.expiresAt : now.addingTimeInterval(LocationTargetResolver.lifetime),
+                    mainStatus: main.status, mainObservationId: main.observation?.id, mainExpiresAt: main.expiresAt,
                     differences: differences.map(\.0), prompt: prompt,
                     advice: fixed == nil ? Plan.nodeAdvice : "下列应用的出口与指定坐标相距超过 100 公里。建议选择附近的节点，当前线路不会自动更改。")
     }
@@ -98,10 +106,10 @@ struct MacLocationPolicy {
         guard let context = event.regionContext, event.type != .hostStopping,
               connection.connectionState == "connected", connection.opaqueNodeId != nil,
               connection.routeScope == .defaultTunnel || connection.routeScope == .explicitProxyRoute else { return nil }
-        let fresh = connection.observations.filter { (-30..<900).contains(now.timeIntervalSince($0.observedAt)) }
+        let fresh = connection.observations.filter { (-LocationTargetResolver.allowedClockDrift..<LocationTargetResolver.lifetime).contains(now.timeIntervalSince($0.observedAt)) }
         guard Set(fresh.compactMap { context.mainTimeZones[$0.id] }).count <= 1,
               Set(fresh.compactMap { $0.countryCode?.uppercased() }).count <= 1 else { return nil }
-        let result = LocationTargetResolver.resolve(observations: fresh, followsApplication: true, now: now)
+        let result = LocationTargetResolver.resolve(observations: fresh, followsApplication: true, zones: context.mainTimeZones, now: now)
         guard let exit = result.observation, let lat = exit.latitude, let lon = exit.longitude else { return nil }
         // A country centroid is not an observed city.
         if exit.city?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
@@ -135,7 +143,7 @@ struct MacLocationPolicy {
             return a != b
         }
         return routes.compactMap { sample in
-            guard (-30..<900).contains(now.timeIntervalSince(sample.observedAt)) else { return nil }
+            guard (-LocationTargetResolver.allowedClockDrift..<LocationTargetResolver.lifetime).contains(now.timeIntervalSince(sample.observedAt)) else { return nil }
             let region = Region(sample.countryCode, sample.timeZone, sample.latitude, sample.longitude)
             if !differs(main.country, region.country), !differs(main.zone, region.zone) {
                 guard let lat = sample.latitude, let lon = sample.longitude,

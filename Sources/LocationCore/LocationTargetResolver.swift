@@ -22,30 +22,52 @@ enum LocationTargetResolver {
         }
     }
 
-    static func resolve(observations: [PluginEgress], followsApplication: Bool, now: Date = .now) -> Result {
-        guard followsApplication else { return Result(.disabled) }
-        let newest = observations
-            .filter { $0.observedAt <= now.addingTimeInterval(allowedClockDrift) && validAddress($0) }
-            .sorted { $0.observedAt > $1.observedAt }
-        guard let first = newest.first else { return Result(.pending) }
+    typealias Sample = PluginRegionContext.Sample
 
-        let expiry = expires(first, now: now)
-        guard expiry > now else { return Result(.stale) }
-        if let otherFamily = newest.first(where: { $0.family != first.family }),
-           expires(otherFamily, now: now) > now, conflicts(first, otherFamily) {
-            return Result(.ambiguous, expiresAt: min(expiry, expires(otherFamily, now: now)))
+    struct Selection {
+        let status: LocationTargetStatus
+        let sample: Sample?
+        let expiresAt: Date?
+        init(_ status: LocationTargetStatus, _ sample: Sample? = nil, until: Date? = nil) {
+            self.status = status
+            self.sample = sample
+            expiresAt = until
         }
+    }
 
+    // The exact same conflict, freshness and accuracy policy applies to every route.
+    static func select(_ samples: [Sample], now: Date) -> Selection {
+        let newest = samples.filter {
+            $0.observedAt <= now.addingTimeInterval(allowedClockDrift) && ($0.family == "IPv4" || $0.family == "IPv6")
+        }.sorted { $0.observedAt > $1.observedAt }
+        guard let first = newest.first else { return Selection(.pending) }
+        func expiry(_ observation: Sample) -> Date { min(observation.observedAt, now).addingTimeInterval(lifetime) }
+        guard expiry(first) > now else { return Selection(.stale) }
+        if let other = newest.first(where: { $0.family != first.family }),
+           expiry(other) > now, conflicts(first, other) {
+            return Selection(.ambiguous, until: min(expiry(first), expiry(other)))
+        }
+        return Selection(.observed, first, until: expiry(first))
+    }
+
+    static func resolve(observations: [PluginEgress], followsApplication: Bool,
+                        zones: [UUID: String] = [:], now: Date = .now) -> Result {
+        guard followsApplication else { return Result(.disabled) }
+        let candidates = observations.filter(validAddress).map {
+            Sample(id: $0.id, applicationRef: "", countryCode: $0.countryCode, timeZone: zones[$0.id],
+                   latitude: $0.latitude, longitude: $0.longitude, observedAt: $0.observedAt, family: $0.family,
+                   country: $0.country, region: $0.region, city: $0.city)
+        }
+        let selected = select(candidates, now: now)
+        guard let sample = selected.sample, let first = observations.first(where: { $0.id == sample.id }) else {
+            return Result(selected.status, expiresAt: selected.expiresAt)
+        }
         let observation = PluginEgress(
             ip: first.ip, family: first.family, country: first.country, city: first.city, observedAt: first.observedAt,
             region: first.region, latitude: validCoordinatePair(first) ? first.latitude : nil,
             longitude: validCoordinatePair(first) ? first.longitude : nil, countryCode: first.countryCode, id: first.id
         )
-        return Result(.observed, observation: observation, expiresAt: expiry)
-    }
-
-    private static func expires(_ observation: PluginEgress, now: Date) -> Date {
-        min(observation.observedAt, now).addingTimeInterval(lifetime)
+        return Result(.observed, observation: observation, expiresAt: selected.expiresAt)
     }
 
     private static func validAddress(_ observation: PluginEgress) -> Bool {
@@ -66,7 +88,7 @@ enum LocationTargetResolver {
         return (-90...90).contains(latitude) && (-180...180).contains(longitude)
     }
 
-    private static func conflicts(_ lhs: PluginEgress, _ rhs: PluginEgress) -> Bool {
+    private static func conflicts(_ lhs: Sample, _ rhs: Sample) -> Bool {
         func comparable(_ value: String?) -> String? {
             guard let text = value?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
             return text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
@@ -79,6 +101,6 @@ enum LocationTargetResolver {
         if bothHaveCountries ? differs(lhs.countryCode, rhs.countryCode) : differs(lhs.country, rhs.country) {
             return true
         }
-        return differs(lhs.region, rhs.region) || differs(lhs.city, rhs.city)
+        return differs(lhs.timeZone, rhs.timeZone) || differs(lhs.region, rhs.region) || differs(lhs.city, rhs.city)
     }
 }
