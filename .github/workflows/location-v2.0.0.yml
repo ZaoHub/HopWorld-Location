@@ -1,0 +1,56 @@
+name: Publish verified HopWorld-Location v2.0.0 assets
+on:
+  push:
+    branches: ["codex/publish-location-v2.0.0"]
+    paths: [".github/workflows/location-v2.0.0.yml"]
+permissions:
+  contents: write
+concurrency: publish-hopworld-location-2-0-0
+jobs:
+  publish:
+    if: github.repository == 'ZaoHub/HopWorld-Location' && github.ref == 'refs/heads/codex/publish-location-v2.0.0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ZaoHub/HopWorld-Location
+    steps:
+      - name: Check pinned assets and prepare release
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=1ae3d111ef3c5a28e942e55cc043f19b58bfa44b
+          target=44c7eae36b1631da2b7f99b3a2987759c4038450
+          test "$(gh api "repos/$GH_REPO/git/commits/$target" --jq .tree.sha)" = "f12633ba48a9d05ffba9a7beddddaa3309a5488f"
+          test "$(gh api "repos/$GH_REPO/git/commits/$target" --jq '.parents[0].sha')" = "$base"
+          gh api repos/$GH_REPO/git/blobs/d52e64cd7374613b5658a72847849d70ae1ebe67 --jq .content | base64 -d > licenses.txt
+          gh api repos/$GH_REPO/git/blobs/6ac5bd8042647e216c40403413888b27f5f312e2 --jq .content | base64 -d > manifest.ed25519
+          gh api repos/$GH_REPO/git/blobs/954125828e795ef1c3e996fc6c4ef517baae84a4 --jq .content | base64 -d > manifest.json
+          gh api repos/$GH_REPO/git/blobs/30420a2223b713b9cebb0c87a82c5bf977177e1d --jq .content | base64 -d > sbom.spdx.json
+          gh api repos/$GH_REPO/git/blobs/13b2c6c47ab39d3fdaa9d9d4ab20ddcb215f1cb0 --jq .content | base64 -d > service-arm64
+          gh api repos/$GH_REPO/git/blobs/3c88fb5950bbc5d7ddb177aaafd302aed3dd1e28 --jq .content | base64 -d > service-x86_64
+          sha256sum -c - <<'CHECKSUMS'
+          39cc56eeca06249edf809020d187592d62222aef25cd1219e3aaed5debc92406  licenses.txt
+          0310e550adc604a23cfcd52f3248488145a845066dcae5dc8829349570038c92  manifest.ed25519
+          4d7284e34ed466066150a26a2ee878a603a1b415e945f7c3a80b08d58ddb7d31  manifest.json
+          c6ce31051a2d51235861972ac3b3713b415f10068e759105d35e0a384620b004  sbom.spdx.json
+          220b3448cc75a886cf9c48af16c3c644fee4e6bd6b28bc5fd4c46b8761cd266e  service-arm64
+          0b5e329469bc101d42f3108f91963c20d25f5826fb601a3d8a13c380b34c20a6  service-x86_64
+          CHECKSUMS
+          jq -e '.version == "2.0.0" and .minimumHostVersion == "3.0.0" and .id == "com.hopworld.location"' manifest.json
+          jq -r .releaseNotes manifest.json > notes.md
+          head="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"
+          if [ "$head" = "$base" ]; then
+            gh api --method PATCH "repos/$GH_REPO/git/refs/heads/main" -f sha="$target" -F force=false --silent
+          fi
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$target"
+          gh release create v2.0.0 --target "$target" --title 'HopWorld-Location 2.0.0' --notes-file notes.md --draft licenses.txt manifest.ed25519 manifest.json sbom.spdx.json service-arm64 service-x86_64
+          release="$(gh release view v2.0.0 --json databaseId --jq .databaseId)"
+          gh api "repos/$GH_REPO/releases/$release" > release.json
+          jq -e '.draft and .tag_name == "v2.0.0" and (.assets | length == 6)' release.json
+          for file in licenses.txt manifest.ed25519 manifest.json sbom.spdx.json service-arm64 service-x86_64; do
+            digest="$(jq -r --arg file "$file" '.assets[] | select(.name == $file) | .digest' release.json)"
+            test "$digest" = "sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+          done
+          gh api --method PATCH "repos/$GH_REPO/releases/$release" -F draft=false -F prerelease=false -f make_latest=true --jq .html_url
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/v2.0.0" --jq .object.sha)" = "$target"
